@@ -187,6 +187,37 @@ token that only starts like a number is a symbol."
   (let ((node (parse-string "#\\Space")))
     (is (char= #\Space (node-sexpr node)))))
 
+(test character-names-the-implementation-knows
+  "Any name the implementation's reader accepts parses to the same character,
+including names with digits, hyphens and underscores."
+  (dolist (text '("#\\Bel" "#\\Vt" "#\\Sub" "#\\Delete" "#\\Altmode" "#\\Bell"
+                  "#\\No-break_space" "#\\Latin_Small_Letter_E_With_Acute"))
+    (let ((expected (ignore-errors (read-from-string text))))
+      ;; Skip a name this implementation does not have.
+      (when expected
+        (is (eql expected (node-sexpr (parse-string text)))
+            "~S parses to ~S, READ gives ~S"
+            text (node-sexpr (parse-string text)) expected)))))
+
+(test character-code-point-names
+  "#\\U0041 and #\\U+41 name a character by code point."
+  (dolist (text '("#\\U0041" "#\\u+41" "#\\U+41"))
+    (is (eql #\A (node-sexpr (parse-string text))) "~S" text)))
+
+(test character-name-does-not-split-the-form
+  "A character name is one token; #\\U0041 used to parse as #\\U and 0041."
+  (let ((children (remove-if-not #'node-sexpr-able-p
+                                 (node-children (parse-string "(#\\U0041 x)")))))
+    (is (= 2 (length children)))
+    (is (eql #\A (node-sexpr (first children))))))
+
+(test character-delimiters-and-unknown-names
+  "A delimiter after #\\ is the character itself and also ends it; an
+unknown name still signals INVALID-CHARACTER-NAME."
+  (is (equal '(#\( #\)) (node-sexpr (parse-string "(#\\( #\\))"))))
+  (is (equal '(#\a) (node-sexpr (parse-string "(#\\a)"))))
+  (signals invalid-character-name (parse-string "#\\Nope")))
+
 (test parse-feature-positive
   "Test parsing #+feature."
   (let ((node (parse-string "#+sbcl foo")))

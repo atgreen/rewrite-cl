@@ -21,7 +21,8 @@
                 #:make-unquote-node
                 #:make-unquote-splicing-node
                 ;; Conditions
-                #:unexpected-eof)
+                #:unexpected-eof
+                #:invalid-character-name)
   (:import-from #:rewrite-cl.parser
                 #:parse-string-all)
   (:import-from #:rewrite-cl.zip
