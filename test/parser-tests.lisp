@@ -176,6 +176,48 @@
   (let ((node (parse-string "cl:car")))
     (is (eq 'cl:car (node-sexpr node)))))
 
+(defun package-symbol-names (package)
+  "The names of the symbols present in PACKAGE."
+  (let ((names '()))
+    (do-symbols (symbol package)
+      (when (eq (symbol-package symbol) (find-package package))
+        (push (symbol-name symbol) names)))
+    names))
+
+(test parsing-does-not-intern
+  "Parsing leaves packages as they were, for unqualified and qualified names."
+  (let ((package (make-package "REWRITE-CL-TEST-PARSE-PROBE" :use '())))
+    (unwind-protect
+         (let ((*package* package))
+           (parse-string "(zz-unqualified rewrite-cl-test-parse-probe::zz-qualified)")
+           (is (null (package-symbol-names package))))
+      (delete-package package))))
+
+(test parsing-a-missing-symbol-in-a-locked-package
+  "A missing symbol in COMMON-LISP, locked on SBCL, parses instead of
+signalling, and is not added to the package."
+  (let ((node (parse-string "(cl::rewrite-cl-test-no-such-symbol)")))
+    (is (string= "REWRITE-CL-TEST-NO-SUCH-SYMBOL" (first (node-sexpr node))))
+    (is (null (find-symbol "REWRITE-CL-TEST-NO-SUCH-SYMBOL" :cl)))))
+
+(test new-symbol-names-are-eq-within-a-parse
+  "A name with no existing symbol gives one stand-in symbol per parse, so
+repeated occurrences are EQ, while existing symbols are found."
+  (let ((form (node-sexpr (parse-string
+                           "(zz-new zz-new no-such-package::zz-x no-such-package::zz-x cl:car nil)"))))
+    (is (eq (first form) (second form)))
+    (is (eq (third form) (fourth form)))
+    (is (null (symbol-package (first form))))
+    (is (eq 'cl:car (fifth form)))
+    (is (null (sixth form)))
+    (is (= 6 (length form)))))
+
+(test stand-in-symbol-prints-as-its-name
+  "A node made from a stand-in symbol prints the name it stands for, not #:NAME."
+  (let ((symbol (node-sexpr (parse-string "zz-stand-in"))))
+    (is (string= "ZZ-STAND-IN" (node-string (make-token-node symbol))))
+    (is (string= "#:G" (node-string (make-token-node (make-symbol "G")))))))
+
 ;;; Complex expressions
 
 (test parse-defun

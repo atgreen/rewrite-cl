@@ -239,4 +239,4 @@
                                   (if form (list form) nil)
                                   pos)))
       (t
-       (make-token-node (intern "#") "#" pos)))))
+       (make-token-node (unqualified-symbol "#" reader) "#" pos)))))

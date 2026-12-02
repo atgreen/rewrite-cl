@@ -11,7 +11,11 @@
   (column 1 :type (integer 1))
   (prev-line 1 :type (integer 1))
   (prev-column 1 :type (integer 1))
-  (unread-char nil :type (or null character)))
+  (unread-char nil :type (or null character))
+  ;; Stand-in symbols made during this parse, keyed by (package-name . name),
+  ;; so each name the parser does not intern gives one symbol, and repeated
+  ;; occurrences of it are EQ.
+  (stand-ins (make-hash-table :test 'equal) :type hash-table))
 
 (defun make-source-reader (stream)
   "Create a source reader from STREAM."

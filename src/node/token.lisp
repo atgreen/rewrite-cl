@@ -18,6 +18,19 @@ STRING-VALUE defaults to the printed representation of VALUE."
    :string-value (or string-value (token-to-string value))
    :position position))
 
+(defun make-stand-in-symbol (name)
+  "Make an uninterned symbol named NAME that stands in for a symbol the
+parser found no existing symbol for.  The parser uses one instead of
+interning, so parsing never changes a package.  TOKEN-TO-STRING prints it
+as NAME, the symbol it stands for, not as #:NAME."
+  (let ((symbol (make-symbol name)))
+    (setf (get symbol 'stand-in) t)
+    symbol))
+
+(defun stand-in-symbol-p (symbol)
+  "True if SYMBOL was made by MAKE-STAND-IN-SYMBOL."
+  (and (null (symbol-package symbol)) (get symbol 'stand-in)))
+
 (defun token-to-string (value)
   "Convert a token value to its string representation."
   (typecase value
@@ -25,6 +38,8 @@ STRING-VALUE defaults to the printed representation of VALUE."
     (keyword (format nil ":~A" (symbol-name value)))
     (symbol (let ((pkg (symbol-package value)))
               (cond
+                ((stand-in-symbol-p value)
+                 (symbol-name value))
                 ((null pkg)
                  (format nil "#:~A" (symbol-name value)))
                 ((eq pkg (find-package :keyword))

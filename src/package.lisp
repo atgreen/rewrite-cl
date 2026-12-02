@@ -60,6 +60,9 @@
    #:string-node-value
    #:string-node-source-text
 
+   #:make-stand-in-symbol
+   #:stand-in-symbol-p
+
    #:character-node
    #:character-node-p
    #:make-character-node
