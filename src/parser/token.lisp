@@ -93,95 +93,106 @@
              (incf i))
     (coerce result 'string)))
 
+(defun digit-run-end (string start)
+  "Return the index just past the run of decimal digits in STRING at START."
+  (or (position-if-not #'digit-char-p string :start start) (length string)))
+
+(defun digits-value (string start end)
+  "Return the integer spelled by the decimal digits of STRING from START to END."
+  (if (< start end) (parse-integer string :start start :end end) 0))
+
 (defun parse-number-string (string)
-  "Try to parse STRING as a number. Returns number or NIL."
-  (let* ((str (string-trim '(#\Space #\Tab) string))
-         (len (length str)))
-    (when (zerop len) (return-from parse-number-string nil))
-    (let ((start 0)
-          (negative nil))
-      ;; Handle sign
-      (when (and (> len 0) (member (char str 0) '(#\+ #\-)))
-        (setf negative (char= (char str 0) #\-))
-        (setf start 1))
-      ;; Try integer
-      (multiple-value-bind (int pos) (parse-integer-part str start)
-        (when int
-          (cond
-            ;; Just an integer
-            ((= pos len)
-             (return-from parse-number-string (if negative (- int) int)))
-            ;; Ratio: n/d
-            ((and (< pos len) (char= (char str pos) #\/))
-             (let ((denom (parse-integer-part str (1+ pos))))
-               (when (and denom (= (nth-value 1 (parse-integer-part str (1+ pos))) len))
-                 (return-from parse-number-string
-                   (/ (if negative (- int) int) denom)))))
-            ;; Float with decimal point
-            ((and (< pos len) (char= (char str pos) #\.))
-             (return-from parse-number-string
-               (parse-float-string str start negative)))
-            ;; Float with exponent only
-            ((and (< pos len) (member (char-upcase (char str pos)) '(#\E #\D #\F #\S #\L)))
-             (return-from parse-number-string
-               (parse-float-string str start negative)))
-            ;; Not a recognized number format
-            (t nil)))))))
-
-(defun parse-integer-part (string start)
-  "Parse integer starting at START. Returns (values integer end-position) or NIL."
-  (let ((end start)
-        (len (length string)))
-    (loop while (and (< end len) (digit-char-p (char string end)))
-          do (incf end))
-    (if (> end start)
-        (values (parse-integer string :start start :end end) end)
-        nil)))
-
-(defun parse-float-string (string start negative)
-  "Parse a float from STRING starting at START."
+  "Parse STRING as a decimal number in standard reader syntax.
+Returns the number, or NIL if STRING does not have the syntax of a number,
+in which case it is a symbol."
   (let* ((len (length string))
-         (pos start)
-         (int-part 0)
-         (frac-part 0)
-         (frac-digits 0)
-         (exp-part 0)
-         (exp-negative nil)
-         (float-type *read-default-float-format*))
-    ;; Integer part
-    (loop while (and (< pos len) (digit-char-p (char string pos)))
-          do (setf int-part (+ (* int-part 10) (digit-char-p (char string pos))))
-             (incf pos))
-    ;; Fractional part
+         (start (if (and (plusp len) (find (char string 0) "+-")) 1 0))
+         (negative (and (= start 1) (char= (char string 0) #\-)))
+         (int-end (digit-run-end string start)))
+    (cond
+      ;; Integer: digits
+      ((and (> int-end start) (= int-end len))
+       (let ((n (digits-value string start int-end)))
+         (if negative (- n) n)))
+      ;; Ratio: digits/digits
+      ((and (> int-end start) (char= (char string int-end) #\/))
+       (let ((denom-end (digit-run-end string (1+ int-end))))
+         (when (and (> denom-end (1+ int-end)) (= denom-end len))
+           (let ((n (/ (digits-value string start int-end)
+                       (digits-value string (1+ int-end) len))))
+             (if negative (- n) n)))))
+      (t
+       (parse-decimal-string string start int-end negative)))))
+
+(defun float-format-for-marker (char)
+  "Return the float type named by exponent marker CHAR."
+  (ecase (char-upcase char)
+    (#\E *read-default-float-format*)
+    (#\D 'double-float)
+    (#\F 'single-float)
+    (#\S 'short-float)
+    (#\L 'long-float)))
+
+(defconstant +max-decimal-scale+ 10000
+  "Bound on the power of ten applied to a float literal's digits.  Well past
+the range of any float format, it keeps a literal such as 1e999999999 from
+building an enormous integer.")
+
+(defun parse-decimal-string (string start int-end negative)
+  "Parse the rest of a decimal integer (1.) or a float in STRING.
+START is just past any sign and INT-END just past the leading digits.
+Returns the number, or NIL if STRING is not one.
+
+The value is computed exactly as an integer times a power of ten and
+converted to a float once, so it is the float READ produces."
+  (let* ((len (length string))
+         (int-digits (- int-end start))
+         (pos int-end)
+         (frac-start pos)
+         (frac-end pos)
+         (dot nil)
+         (float-type *read-default-float-format*)
+         (exponent 0))
+    ;; Decimal point and fraction digits
     (when (and (< pos len) (char= (char string pos) #\.))
-      (incf pos)
-      (loop while (and (< pos len) (digit-char-p (char string pos)))
-            do (setf frac-part (+ (* frac-part 10) (digit-char-p (char string pos))))
-               (incf frac-digits)
-               (incf pos)))
-    ;; Exponent part
-    (when (and (< pos len) (member (char-upcase (char string pos)) '(#\E #\D #\F #\S #\L)))
-      (setf float-type (case (char-upcase (char string pos))
-                         (#\E *read-default-float-format*)
-                         (#\D 'double-float)
-                         (#\F 'single-float)
-                         (#\S 'short-float)
-                         (#\L 'long-float)
-                         (otherwise *read-default-float-format*)))
-      (incf pos)
-      (when (and (< pos len) (member (char string pos) '(#\+ #\-)))
-        (setf exp-negative (char= (char string pos) #\-))
-        (incf pos))
-      (loop while (and (< pos len) (digit-char-p (char string pos)))
-            do (setf exp-part (+ (* exp-part 10) (digit-char-p (char string pos))))
-               (incf pos)))
-    ;; Compute result
-    (let* ((mantissa (+ (float int-part 1.0d0)
-                        (/ (float frac-part 1.0d0)
-                           (expt 10.0d0 frac-digits))))
-           (exp-multiplier (expt 10.0d0 (if exp-negative (- exp-part) exp-part)))
-           (result (* mantissa exp-multiplier)))
-      (coerce (if negative (- result) result) float-type))))
+      (setf dot t
+            frac-start (1+ pos)
+            frac-end (digit-run-end string frac-start)
+            pos frac-end))
+    (let ((frac-digits (- frac-end frac-start)))
+      ;; Decimal integer: digits followed by a decimal point
+      (when (and dot (= pos len) (plusp int-digits) (zerop frac-digits))
+        (let ((n (digits-value string start int-end)))
+          (return-from parse-decimal-string (if negative (- n) n))))
+      ;; Exponent: marker, optional sign, at least one digit
+      (when (and (< pos len) (find (char string pos) "EeDdFfSsLl"))
+        (setf float-type (float-format-for-marker (char string pos)))
+        (incf pos)
+        (let ((exp-negative nil))
+          (when (and (< pos len) (find (char string pos) "+-"))
+            (setf exp-negative (char= (char string pos) #\-))
+            (incf pos))
+          (let ((exp-end (digit-run-end string pos)))
+            (when (= exp-end pos)
+              (return-from parse-decimal-string nil))
+            (setf exponent (digits-value string pos exp-end)
+                  pos exp-end)
+            (when exp-negative (setf exponent (- exponent))))))
+      ;; The whole token must be consumed, there must be a digit, and a
+      ;; float without fraction digits needs an exponent.
+      (unless (and (= pos len)
+                   (plusp (+ int-digits frac-digits))
+                   (or (plusp frac-digits) (/= pos frac-end) (not dot))
+                   (or dot (/= pos int-end)))
+        (return-from parse-decimal-string nil))
+      (let* ((mantissa (+ (* (digits-value string start int-end)
+                             (expt 10 frac-digits))
+                          (digits-value string frac-start frac-end)))
+             (scale (max (- +max-decimal-scale+)
+                         (min +max-decimal-scale+ (- exponent frac-digits))))
+             (value (float (* mantissa (expt 10 scale))
+                           (coerce 0 float-type))))
+        (if negative (- value) value)))))
 
 (defun parse-qualified-symbol (string)
   "Parse a package-qualified symbol like PKG:SYM or PKG::SYM."

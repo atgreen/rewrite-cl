@@ -41,6 +41,44 @@
   (let ((node (parse-string "-5")))
     (is (= -5 (node-sexpr node)))))
 
+(defun parses-like-read-p (text)
+  "True if TEXT parses to a value EQL to what READ-FROM-STRING returns.
+Symbols are compared by name, since the parser and READ may not share one."
+  (let ((ours (node-sexpr (parse-string text)))
+        (theirs (read-from-string text)))
+    (if (and (symbolp ours) (symbolp theirs))
+        (string= ours theirs)
+        (eql ours theirs))))
+
+(test float-literals-match-read
+  "Float values are the floats READ produces, not results rounded on the way."
+  (dolist (text '("59.43484d-7" "17.10627d-13" "46.79309d+04" "0.1" "0.3d0"
+                  "123456789012345678901234567890.5" "12e-3" "1.e5" "-0.0" "-0d0"
+                  "1.5f0" "1.5s0" "1.5l0" "3.4028235e38"))
+    (is (parses-like-read-p text) "~S parses to ~S, READ gives ~S"
+        text (node-sexpr (parse-string text)) (read-from-string text))))
+
+(test float-literals-at-the-ends-of-the-double-range
+  "The least and most positive doubles parse, and to the right values."
+  (dolist (text '("5d-324" "4.9406564584124654d-324" "1d-320" "2.5d-310"
+                  "1d308" "1.7976931348623157d308"))
+    (is (parses-like-read-p text) "~S parses to ~S, READ gives ~S"
+        text (node-sexpr (parse-string text)) (read-from-string text))))
+
+(test float-literal-with-a-huge-exponent-parses-quickly
+  "An exponent far outside any float range underflows without building a
+bignum of that many digits."
+  (is (zerop (node-sexpr (parse-string "1e-999999999")))))
+
+(test decimal-point-number-syntax
+  "A trailing decimal point makes an integer, a leading one a float, and a
+token that only starts like a number is a symbol."
+  (dolist (text '("1." "-12." "+3." ".5" "-.5" "+.5" "1.5x" "1e" "1+" "1-" "-3/4"))
+    (is (parses-like-read-p text) "~S parses to ~S, READ gives ~S"
+        text (node-sexpr (parse-string text)) (read-from-string text)))
+  (is (integerp (node-sexpr (parse-string "1."))))
+  (is (eq :symbol (node-tag (parse-string "1.5x")))))
+
 ;;; String parsing
 
 (test parse-string-simple
