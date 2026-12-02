@@ -218,6 +218,41 @@ unknown name still signals INVALID-CHARACTER-NAME."
   (is (equal '(#\a) (node-sexpr (parse-string "(#\\a)"))))
   (signals invalid-character-name (parse-string "#\\Nope")))
 
+(defun parsed-char-code (text)
+  "The code of the character TEXT parses to."
+  (char-code (node-sexpr (parse-string text))))
+
+(test character-names-from-other-implementations
+  "Names Clozure CL and CMUCL accept parse, with the codes they give them,
+when the running implementation does not know them."
+  (loop for (text code) in '(("#\\PageUp" 11) ("#\\PageDown" 12) ("#\\Clear" 27)
+                             ("#\\ForwardDelete" 127) ("#\\RET" 13) ("#\\SPC" 32)
+                             ("#\\EOM" 25) ("#\\Is1" 31) ("#\\Is4" 28))
+        ;; Skip a name this implementation already reads its own way.
+        unless (ignore-errors (read-from-string text))
+          do (is (= code (parsed-char-code text)) "~S" text)))
+
+(test character-octal-and-decimal-codes
+  "#\\012 is an octal code, as Clozure CL reads it, and #\\Code231 a decimal
+one, as CLISP reads it.  A single digit is still that digit."
+  (is (= 10 (parsed-char-code "#\\012")))
+  (is (= 65 (parsed-char-code "#\\101")))
+  (is (= 0 (parsed-char-code "#\\00")))
+  (is (= 231 (parsed-char-code "#\\Code231")))
+  (is (= 26 (parsed-char-code "#\\code26")))
+  (is (char= #\0 (node-sexpr (parse-string "#\\0"))))
+  (is (char= #\7 (node-sexpr (parse-string "#\\7"))))
+  (signals invalid-character-name (parse-string "#\\019"))
+  (signals invalid-character-name (parse-string "#\\Code"))
+  (signals invalid-character-name (parse-string "#\\Code12x")))
+
+(test octal-character-is-one-token
+  "#\\012 is one character, not #\\0 followed by the integer 12."
+  (let ((children (remove-if-not #'node-sexpr-able-p
+                                 (node-children (parse-string "(#\\012 x)")))))
+    (is (= 2 (length children)))
+    (is (eql #\Newline (node-sexpr (first children))))))
+
 (test parse-feature-positive
   "Test parsing #+feature."
   (let ((node (parse-string "#+sbcl foo")))
