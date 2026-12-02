@@ -7,7 +7,7 @@
   "Parse a token: symbol, keyword, or number."
   (let* ((pos (reader-position reader))
          (text (read-token-string reader)))
-    (make-token-node (token-string-to-value text) text pos)))
+    (make-token-node (token-string-to-value text reader) text pos)))
 
 (defun read-token-string (reader)
   "Read a token string, handling escape characters."
@@ -48,12 +48,34 @@
   (not (or (whitespace-or-newline-p char)
            (member char '(#\( #\) #\' #\` #\, #\; #\")))))
 
-(defun token-string-to-value (string)
-  "Convert a token string to its Lisp value without using READ."
+(defun existing-or-stand-in-symbol (name package package-name reader)
+  "Return the symbol named NAME accessible in PACKAGE, without interning.
+If PACKAGE is NIL or has no such symbol, return a stand-in symbol, made once
+per READER for PACKAGE-NAME and NAME so that repeated occurrences are EQ.
+Parsing therefore never changes a package, and a locked package is no
+obstacle."
+  (multiple-value-bind (symbol status)
+      (if package (find-symbol name package) (values nil nil))
+    (cond
+      (status symbol)
+      ((null reader) (make-stand-in-symbol name))
+      (t (let ((key (cons package-name name))
+               (table (reader-stand-ins reader)))
+           (or (gethash key table)
+               (setf (gethash key table) (make-stand-in-symbol name))))))))
+
+(defun unqualified-symbol (name reader)
+  "Return the symbol NAME names in *PACKAGE*, without interning it."
+  (existing-or-stand-in-symbol name *package* (package-name *package*) reader))
+
+(defun token-string-to-value (string &optional reader)
+  "Convert a token string to its Lisp value without using READ.
+Symbols are looked up, not interned; see EXISTING-OR-STAND-IN-SYMBOL.
+READER, if given, scopes the stand-in symbols to one parse."
   (cond
     ;; Empty string - shouldn't happen but handle it
     ((zerop (length string))
-     (intern ""))
+     (unqualified-symbol "" reader))
     ;; Keyword - starts with :
     ((char= (char string 0) #\:)
      (intern (normalize-symbol-name (subseq string 1)) :keyword))
@@ -62,9 +84,9 @@
      (or (parse-number-string string)
          ;; Package-qualified symbol
          (if (position #\: string)
-             (parse-qualified-symbol string)
+             (parse-qualified-symbol string reader)
              ;; Plain symbol in current package
-             (intern (normalize-symbol-name string)))))))
+             (unqualified-symbol (normalize-symbol-name string) reader))))))
 
 (defun normalize-symbol-name (string)
   "Normalize symbol name: handle escapes and case."
@@ -194,8 +216,10 @@ converted to a float once, so it is the float READ produces."
                            (coerce 0 float-type))))
         (if negative (- value) value)))))
 
-(defun parse-qualified-symbol (string)
-  "Parse a package-qualified symbol like PKG:SYM or PKG::SYM."
+(defun parse-qualified-symbol (string &optional reader)
+  "Parse a package-qualified symbol like PKG:SYM or PKG::SYM.
+The symbol is looked up, not interned: with a single colon an internal
+symbol is accepted too, and a missing package or symbol gives a stand-in."
   (let* ((colon-pos (position #\: string))
          (double-colon (and colon-pos
                             (< (1+ colon-pos) (length string))
@@ -203,16 +227,11 @@ converted to a float once, so it is the float READ produces."
          (pkg-name (subseq string 0 colon-pos))
          (sym-start (if double-colon (+ colon-pos 2) (1+ colon-pos)))
          (sym-name (normalize-symbol-name (subseq string sym-start)))
-         (pkg (find-package (normalize-symbol-name pkg-name))))
-    (if pkg
-        (if double-colon
-            (intern sym-name pkg)
-            (multiple-value-bind (sym status) (find-symbol sym-name pkg)
-              (if (eql status :external)
-                  sym
-                  (intern sym-name pkg))))  ; Allow even if not exported
-        ;; Package doesn't exist - create uninterned symbol
-        (make-symbol sym-name))))
+         (normalized-pkg-name (normalize-symbol-name pkg-name))
+         (pkg (find-package normalized-pkg-name)))
+    (existing-or-stand-in-symbol sym-name pkg
+                                 (if pkg (package-name pkg) normalized-pkg-name)
+                                 reader)))
 
 ;;; Keyword parsing
 
@@ -220,4 +239,4 @@ converted to a float once, so it is the float READ produces."
   "Parse a keyword starting with colon."
   (let* ((pos (reader-position reader))
          (text (read-token-string reader)))
-    (make-token-node (token-string-to-value text) text pos)))
+    (make-token-node (token-string-to-value text reader) text pos)))
